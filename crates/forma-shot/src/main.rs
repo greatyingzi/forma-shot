@@ -345,6 +345,10 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
         let view = look_at(eye, tgt, V3::new(0.0, 0.0, 1.0));
         let fovy = lens_to_fovy(lens, w as f64 / h as f64);
         let params = Params { w: w * ssaa, h: h * ssaa, fovy, z_near, z_far, light, bg };
+        if std::env::var("FS_DUMP_CAM").is_ok() && f == 0 {
+            eprintln!("CAM eye=({:.2},{:.2},{:.2}) target=({:.2},{:.2},{:.2}) lens={:.1} fovy={:.3}deg aspect={:.3}",
+                eye.x, eye.y, eye.z, tgt.x, tgt.y, tgt.z, lens, fovy.to_degrees(), w as f64 / h as f64);
+        }
         let mut canvas = Canvas::new(&params);
         for (idx, (mesh, keys)) in meshes.iter().enumerate() {
             let (angle, offset) = Shot::entry_at(keys, t);

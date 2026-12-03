@@ -26,10 +26,13 @@ pub fn eval_forma(src: &str) -> Result<Mesh, String> {
             .get_part(&name)
             .map_err(|e| format!("part '{}': {:?}", name, e))?;
         for fi in 0..pm.faces.len() {
+            let face = &pm.faces[fi];
+            // triangulate_face_corners yields CORNER indices into face.verts,
+            // not vertex indices — indexing verts with them shreds the mesh.
             for t in pm.triangulate_face_corners(fi) {
                 let mut tri = [V3::new(0.0, 0.0, 0.0); 3];
                 for k in 0..3 {
-                    let v = pm.verts[t[k]];
+                    let v = pm.verts[face.verts[t[k]]];
                     let p = V3::new(v.x, v.y, v.z);
                     tri[k] = p;
                     bmin = V3::new(bmin.x.min(p.x), bmin.y.min(p.y), bmin.z.min(p.z));
