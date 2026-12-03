@@ -1,0 +1,110 @@
+{
+  "id": "dog",
+  "name": "狗（四足）",
+  "params": {
+    "len": 0.82,
+    "h": 0.42,
+    "leg": 0.34,
+    "thick": 0.19
+  },
+  "elements": [
+    {
+      "type": "box",
+      "size": [
+        "$len",
+        "$thick",
+        "$thick*1.15"
+      ],
+      "at": [
+        0,
+        0,
+        "$leg+$thick*0.5"
+      ]
+    },
+    {
+      "type": "box",
+      "size": [
+        "$thick*0.9",
+        "$thick*0.85",
+        "$thick*0.75"
+      ],
+      "at": [
+        "$len*0.44",
+        0,
+        "$leg+$thick*1.05"
+      ]
+    },
+    {
+      "type": "box",
+      "size": [
+        "$thick*0.75",
+        "$thick*0.7",
+        "$thick*0.7"
+      ],
+      "at": [
+        "$len*0.58",
+        0,
+        "$leg+$thick*1.35"
+      ]
+    },
+    {
+      "type": "cyl",
+      "r": "$thick*0.22",
+      "h": "$thick*0.5",
+      "at": [
+        "-$len*0.5",
+        0,
+        "$leg+$thick*0.95"
+      ],
+      "rot": [
+        0,
+        70,
+        0
+      ]
+    },
+    {
+      "type": "cyl",
+      "r": 0.045,
+      "h": "$leg",
+      "at": [
+        "$len*0.32",
+        "$thick*0.4",
+        "$leg/2"
+      ],
+      "mirror_x": true
+    },
+    {
+      "type": "cyl",
+      "r": 0.04,
+      "h": "$leg*0.95",
+      "at": [
+        "-$len*0.32",
+        "$thick*0.4",
+        "$leg/2"
+      ],
+      "mirror_x": true
+    },
+    {
+      "type": "cyl",
+      "r": 0.045,
+      "h": "$leg",
+      "at": [
+        "$len*0.32",
+        "-$thick*0.4",
+        "$leg/2"
+      ],
+      "mirror_x": true
+    },
+    {
+      "type": "cyl",
+      "r": 0.04,
+      "h": "$leg*0.95",
+      "at": [
+        "-$len*0.32",
+        "-$thick*0.4",
+        "$leg/2"
+      ],
+      "mirror_x": true
+    }
+  ]
+}
