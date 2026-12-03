@@ -5,6 +5,7 @@
 
 mod glb;
 mod math;
+mod object;
 mod raster;
 mod shot;
 
@@ -28,6 +29,7 @@ fn main() {
         "info" => cmd_info(&args[1..]),
         "setmeta" => cmd_setmeta(&args[1..]),
         "ground" => cmd_ground(&args[1..]),
+        "object" => cmd_object(&args[1..]),
         "build" => cmd_build(&args[1..]),
         other => Err(format!("unknown command '{}'", other)),
     };
@@ -149,6 +151,52 @@ fn cmd_ground(args: &[String]) -> Result<(), String> {
         Some(z) => println!("{:.3}", z),
         None => return Err(format!("no surface under ({:.2}, {:.2})", x, y)),
     }
+    Ok(())
+}
+
+/// Expand a declarative object description (JSON) into geometry.
+///   forma-shot object desc.json [--out part.glb] [--emit]
+/// The description is the asset: users add their own JSON, no model files.
+fn cmd_object(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("object: missing <desc.json>")?;
+    let mut out: Option<String> = None;
+    let mut emit = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                out = Some(args.get(i).ok_or("--out needs a path")?.clone());
+            }
+            "--emit" => emit = true,
+            other => return Err(format!("unexpected argument '{}'", other)),
+        }
+        i += 1;
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {}", path, e))?;
+    let desc: object::ObjectDesc =
+        serde_json::from_str(&text).map_err(|e| format!("parse {}: {}", path, e))?;
+    let forma = object::to_forma(&desc)?;
+    if emit {
+        println!("{}", forma);
+        return Ok(());
+    }
+    let tmp = std::env::temp_dir().join(format!("{}.forma", desc.id));
+    std::fs::write(&tmp, &forma).map_err(|e| format!("write temp: {}", e))?;
+    let glb = out.unwrap_or_else(|| format!("{}.glb", desc.id));
+    let bin = std::env::var("FORMA_BIN").unwrap_or_else(|_| "forma".to_string());
+    let status = Command::new(&bin)
+        .arg("eval")
+        .arg("--no-strict")
+        .arg("--out")
+        .arg(&glb)
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("cannot run '{}': {} (set FORMA_BIN)", bin, e))?;
+    if !status.success() {
+        return Err(format!("forma eval failed for {}", desc.id));
+    }
+    println!("{} -> {} ({} elements)", desc.id, glb, desc.elements.len());
     Ok(())
 }
 

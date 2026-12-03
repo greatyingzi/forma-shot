@@ -1,0 +1,65 @@
+{
+  "id": "bench",
+  "name": "长椅",
+  "params": {
+    "length": 1.8,
+    "seat_h": 0.45,
+    "back": 1
+  },
+  "elements": [
+    {
+      "type": "box",
+      "size": [
+        "$length",
+        0.46,
+        0.06
+      ],
+      "at": [
+        0,
+        0,
+        "$seat_h"
+      ]
+    },
+    {
+      "type": "box",
+      "size": [
+        "$length",
+        0.06,
+        0.4
+      ],
+      "at": [
+        0,
+        0.22,
+        "$seat_h+0.23"
+      ],
+      "when": "$back"
+    },
+    {
+      "type": "box",
+      "size": [
+        0.06,
+        0.44,
+        "$seat_h-0.03"
+      ],
+      "at": [
+        "$length/2-0.03",
+        0,
+        "($seat_h-0.03)/2"
+      ],
+      "mirror_x": true
+    },
+    {
+      "type": "box",
+      "size": [
+        "$length-0.14",
+        0.05,
+        0.05
+      ],
+      "at": [
+        0,
+        0,
+        0.22
+      ]
+    }
+  ]
+}
