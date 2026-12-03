@@ -56,8 +56,11 @@ forma-shot info examples/humanoid.glb
 
 - `camera`: keyframes, linearly interpolated. `lens` is 35 mm-equivalent (horizontal
   36 mm film back), matching stills-camera framing.
-- `actors`: rigid keyframes (yaw + world offset). One rigid transform per shot today;
-  per-bone FK puppets are the next milestone.
+- Multi-object shots use `scenes`: every entry is its own mesh with its own rigid
+  keyframe track, so actors move independently (vehicles, props, extras).
+  A single-mesh shot can still use `scene` + `actors`.
+- `actors` (legacy) / per-scene `keys`: rigid keyframes — yaw plus world offset.
+  Per-bone FK puppets are the next milestone.
 - `channels`: any subset of `rgb`, `depth`, `normal`, `mask`.
 
 ## Output
@@ -89,8 +92,19 @@ f0000_mask.pgm    silhouette, 255 = object
 | same, Blender EEVEE clay (800x450, 1 channel) | 49.5 s |
 | Blender EEVEE 1280x720 | ~50 s |
 
+## Examples
+
+| shot | what it shows |
+|---|---|
+| `examples/humanoid_orbit.json` | single mannequin, camera arc, actor yaw |
+| `examples/theater_dolly.json` | interior, camera dolly, depth-stable range |
+| `examples/station_shot.json` | **multi-object**: station + walking father + waiting child + arriving train |
+
+Build any example with: `forma eval --strict --out examples/<name>.glb examples/<name>.forma`
+
 ## Status
 
+- [x] multi-object shots (`scenes` with independent keyframe tracks)
 - [x] GLB loader (positions + normals + indices, Y-up -> Z-up)
 - [x] perspective camera with linear keyframes, 35 mm-equivalent lens
 - [x] z-buffer rasterizer, Lambert clay, SSAA

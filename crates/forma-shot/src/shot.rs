@@ -1,4 +1,5 @@
-//! Shot description: camera path + actor (rigid) keyframes + output channels.
+//! Shot description: camera path, one or more scene meshes with their own rigid
+//! keyframes, and the output channel selection.
 
 use serde::Deserialize;
 
@@ -14,7 +15,7 @@ pub struct CamKey {
 #[derive(Deserialize, Debug, Clone)]
 pub struct ActorKey {
     pub t: f64,
-    /// Rotation about +Z, degrees.
+    /// Yaw about +Z, degrees.
     #[serde(default)]
     pub rot_z: Option<f64>,
     #[serde(default)]
@@ -22,8 +23,20 @@ pub struct ActorKey {
 }
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct SceneEntry {
+    pub file: String,
+    #[serde(default)]
+    pub keys: Vec<ActorKey>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct Shot {
-    pub scene: String,
+    /// Legacy single-scene form.
+    #[serde(default)]
+    pub scene: Option<String>,
+    /// Multi-object form: each entry is its own mesh with its own keyframes.
+    #[serde(default)]
+    pub scenes: Vec<SceneEntry>,
     #[serde(default)]
     pub size: Option<[usize; 2]>,
     #[serde(default)]
@@ -36,17 +49,15 @@ pub struct Shot {
     pub channels: Option<Vec<String>>,
     #[serde(default)]
     pub bg: Option<u8>,
-    /// Screen-space ambient occlusion. Default: true.
     #[serde(default)]
     pub ao: Option<bool>,
-    /// Draw crease/silhouette outlines into the clay channel. Default: true.
     #[serde(default)]
     pub outline: Option<bool>,
-    /// Outline darkening, 0..1. Default 0.42.
     #[serde(default)]
     pub outline_strength: Option<f32>,
     #[serde(default)]
     pub camera: Vec<CamKey>,
+    /// Legacy keyframes for the single scene.
     #[serde(default)]
     pub actors: Vec<ActorKey>,
 }
@@ -57,6 +68,32 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
+
+fn keys_at(keys: &[ActorKey], t: f64) -> (f64, [f64; 3]) {
+    if keys.is_empty() {
+        return (0.0, [0.0, 0.0, 0.0]);
+    }
+    let first = &keys[0];
+    let last = &keys[keys.len() - 1];
+    if t <= first.t || keys.len() == 1 {
+        return (first.rot_z.unwrap_or(0.0), first.pos.unwrap_or([0.0; 3]));
+    }
+    if t >= last.t {
+        return (last.rot_z.unwrap_or(0.0), last.pos.unwrap_or([0.0; 3]));
+    }
+    for i in 0..keys.len() - 1 {
+        let a = &keys[i];
+        let b = &keys[i + 1];
+        if t >= a.t && t <= b.t {
+            let u = (t - a.t) / (b.t - a.t).max(1e-9);
+            return (
+                lerp(a.rot_z.unwrap_or(0.0), b.rot_z.unwrap_or(0.0), u),
+                lerp3(a.pos.unwrap_or([0.0; 3]), b.pos.unwrap_or([0.0; 3]), u),
+            );
+        }
+    }
+    (last.rot_z.unwrap_or(0.0), last.pos.unwrap_or([0.0; 3]))
 }
 
 impl Shot {
@@ -79,7 +116,19 @@ impl Shot {
             None => true,
         }
     }
-    /// Interpolates the camera at time t; falls back to a default framing.
+    /// All meshes to draw, each with its own keyframe track.
+    pub fn entries(&self) -> Vec<(String, Vec<ActorKey>)> {
+        if !self.scenes.is_empty() {
+            self.scenes
+                .iter()
+                .map(|s| (s.file.clone(), s.keys.clone()))
+                .collect()
+        } else if let Some(s) = &self.scene {
+            vec![(s.clone(), self.actors.clone())]
+        } else {
+            Vec::new()
+        }
+    }
     pub fn camera_at(&self, t: f64) -> (([f64; 3], [f64; 3]), f64) {
         if self.camera.is_empty() {
             return (([4.0, -5.0, 1.8], [0.0, 0.0, 0.9]), 50.0);
@@ -96,45 +145,20 @@ impl Shot {
             let a = &self.camera[i];
             let b = &self.camera[i + 1];
             if t >= a.t && t <= b.t {
-                let span = (b.t - a.t).max(1e-9);
-                let u = (t - a.t) / span;
+                let u = (t - a.t) / (b.t - a.t).max(1e-9);
                 let lens = lerp(a.lens.unwrap_or(50.0), b.lens.unwrap_or(50.0), u);
                 return ((lerp3(a.pos, b.pos, u), lerp3(a.target, b.target, u)), lens);
             }
         }
         ((last.pos, last.target), last.lens.unwrap_or(50.0))
     }
-    /// Actor rigid transform at time t (rotation in radians, world offset).
     pub fn actor_at(&self, t: f64) -> (f64, [f64; 3]) {
-        if self.actors.is_empty() {
-            return (0.0, [0.0, 0.0, 0.0]);
-        }
-        let first = &self.actors[0];
-        let last = &self.actors[self.actors.len() - 1];
-        let (rot, pos) = if t <= first.t {
-            (first.rot_z.unwrap_or(0.0), first.pos.unwrap_or([0.0, 0.0, 0.0]))
-        } else if t >= last.t {
-            (last.rot_z.unwrap_or(0.0), last.pos.unwrap_or([0.0, 0.0, 0.0]))
-        } else {
-            let mut out = (0.0, [0.0, 0.0, 0.0]);
-            for i in 0..self.actors.len() - 1 {
-                let a = &self.actors[i];
-                let b = &self.actors[i + 1];
-                if t >= a.t && t <= b.t {
-                    let u = (t - a.t) / (b.t - a.t).max(1e-9);
-                    out = (
-                        lerp(a.rot_z.unwrap_or(0.0), b.rot_z.unwrap_or(0.0), u),
-                        lerp3(
-                            a.pos.unwrap_or([0.0, 0.0, 0.0]),
-                            b.pos.unwrap_or([0.0, 0.0, 0.0]),
-                            u,
-                        ),
-                    );
-                    break;
-                }
-            }
-            out
-        };
+        let (rot, pos) = keys_at(&self.actors, t);
+        (rot.to_radians(), pos)
+    }
+    /// Transform for one scene entry at time t (radians + world offset).
+    pub fn entry_at(keys: &[ActorKey], t: f64) -> (f64, [f64; 3]) {
+        let (rot, pos) = keys_at(keys, t);
         (rot.to_radians(), pos)
     }
 }
