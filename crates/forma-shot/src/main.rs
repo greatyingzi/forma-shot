@@ -26,6 +26,8 @@ fn main() {
     }
     let res = match args[0].as_str() {
         "info" => cmd_info(&args[1..]),
+        "setmeta" => cmd_setmeta(&args[1..]),
+        "ground" => cmd_ground(&args[1..]),
         "build" => cmd_build(&args[1..]),
         other => Err(format!("unknown command '{}'", other)),
     };
@@ -44,6 +46,109 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     println!("bbox max : {:.3} {:.3} {:.3}", mesh.bmax.x, mesh.bmax.y, mesh.bmax.z);
     let c = mesh.center();
     println!("center   : {:.3} {:.3} {:.3}  radius {:.3}", c.x, c.y, c.z, mesh.radius());
+    Ok(())
+}
+
+/// Emit scene metadata for a set GLB: bbox, detected floor level, up axis, units.
+/// Generality starts here — every downstream stage (grounding actors, framing the
+/// camera, validating paths) reads this instead of assuming a specific scene.
+fn cmd_setmeta(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("setmeta: missing <set.glb>")?;
+    let out = args.get(1).cloned();
+    let mesh = glb::load(path)?;
+    // floor detection: bucket triangles by z, take the bucket with the most area
+    let mut area_by_bucket: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+    for tri in &mesh.tris {
+        let n = tri[1].sub(tri[0]).cross(tri[2].sub(tri[0]));
+        let area = n.len() * 0.5;
+        if area <= 0.0 {
+            continue;
+        }
+        // only near-horizontal faces vote for a floor
+        if n.norm().z.abs() < 0.85 {
+            continue;
+        }
+        let zc = (tri[0].z + tri[1].z + tri[2].z) / 3.0;
+        let bucket = (zc * 20.0).round() as i64;
+        *area_by_bucket.entry(bucket).or_insert(0.0) += area;
+    }
+    let floor_z = area_by_bucket
+        .iter()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(b, _)| *b as f64 / 20.0)
+        .unwrap_or(mesh.bmin.z);
+    let meta = serde_json::json!({
+        "file": path,
+        "units": "meters",
+        "up": "+Z",
+        "floor_z": (floor_z * 1000.0).round() / 1000.0,
+        "bbox": {
+            "min": [mesh.bmin.x, mesh.bmin.y, mesh.bmin.z],
+            "max": [mesh.bmax.x, mesh.bmax.y, mesh.bmax.z]
+        },
+        "size": [
+            (mesh.bmax.x - mesh.bmin.x), (mesh.bmax.y - mesh.bmin.y), (mesh.bmax.z - mesh.bmin.z)
+        ],
+        "triangles": mesh.tri_count(),
+        "walkable": {
+            "note": "area above floor_z, inside bbox, excluding props; refined per scene",
+            "min": [mesh.bmin.x, mesh.bmin.y],
+            "max": [mesh.bmax.x, mesh.bmax.y]
+        }
+    });
+    let text = serde_json::to_string_pretty(&meta).unwrap();
+    match out {
+        Some(p) => {
+            std::fs::write(&p, text + "
+").map_err(|e| format!("write {}: {}", p, e))?;
+            println!("wrote {}", p);
+        }
+        None => println!("{}", text),
+    }
+    Ok(())
+}
+
+/// Surface height under (x, y): cast a ray straight down through the set.
+/// Scene-agnostic grounding — a single floor_z is wrong on multi-level sets
+/// (station platform vs track bed), which is exactly the generality trap.
+fn cmd_ground(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("ground: missing <set.glb>")?;
+    let x: f64 = args.get(1).ok_or("ground: missing x")?.parse().map_err(|_| "bad x")?;
+    let y: f64 = args.get(2).ok_or("ground: missing y")?.parse().map_err(|_| "bad y")?;
+    // only surfaces at or below the spawn height count as "the ground a person
+    // standing here would stand on" (canopy roofs and umbrellas must not win)
+    let from_z: f64 = match args.get(3) {
+        Some(v) => v.parse().map_err(|_| "bad from_z")?,
+        None => 2.0,
+    };
+    let mesh = glb::load(path)?;
+    let mut best: Option<f64> = None;
+    for tri in &mesh.tris {
+        let (ax, ay) = (tri[0].x, tri[0].y);
+        let (bx, by) = (tri[1].x, tri[1].y);
+        let (cx, cy) = (tri[2].x, tri[2].y);
+        let d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if d.abs() < 1e-12 {
+            continue;
+        }
+        let u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d;
+        let v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d;
+        let w = 1.0 - u - v;
+        if u < 0.0 || v < 0.0 || w < 0.0 {
+            continue;
+        }
+        let z = u * tri[0].z + v * tri[1].z + w * tri[2].z;
+        if z > from_z {
+            continue;
+        }
+        if best.map(|b| z > b).unwrap_or(true) {
+            best = Some(z);
+        }
+    }
+    match best {
+        Some(z) => println!("{:.3}", z),
+        None => return Err(format!("no surface under ({:.2}, {:.2})", x, y)),
+    }
     Ok(())
 }
 
