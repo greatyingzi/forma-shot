@@ -37,7 +37,29 @@ sc = bpy.context.scene
 sc.render.fps = int(round(FPS))
 sc.render.resolution_x, sc.render.resolution_y = W, H
 sc.render.resolution_percentage = 100
-sc.render.engine = 'BLENDER_EEVEE'
+ENGINE = (shot.get("engine") or "eevee").lower()
+if ENGINE == "workbench":
+    sc.render.engine = 'BLENDER_WORKBENCH'
+    sh = sc.display.shading
+    sh.light = 'STUDIO'
+    sh.studio_light = 'Default'
+    sh.color_type = 'SINGLE'
+    sh.single_color = (0.82, 0.82, 0.825)
+    sh.show_shadows = True
+    sh.shadow_intensity = 0.35
+    sh.show_cavity = True
+    sh.cavity_type = 'BOTH'
+    sh.curvature_ridge_factor = 1.0
+    sh.curvature_valley_factor = 1.0
+    sh.show_specular_highlight = False
+    sh.show_shadows = True
+    sh.shadow_intensity = 0.28
+    try:
+        sc.display.render_aa = '8'
+    except Exception:
+        pass
+else:
+    sc.render.engine = 'BLENDER_EEVEE'
 try:
     sc.eevee.taa_render_samples = 48
 except Exception:
@@ -46,9 +68,16 @@ sc.render.image_settings.file_format = 'PNG'
 sc.render.film_transparent = False
 
 # ---------- world + lights (studio greybox) ----------
+if ENGINE == "workbench":
+    sc.display.shading.background_type = 'VIEWPORT'
+    sc.display.shading.background_color = (0.93, 0.93, 0.94)
 w = bpy.data.worlds.new("W"); w.use_nodes = True
-w.node_tree.nodes["Background"].inputs[0].default_value = (0.58, 0.59, 0.62, 1.0)
-w.node_tree.nodes["Background"].inputs[1].default_value = 0.85
+if ENGINE == "workbench":
+    w.node_tree.nodes["Background"].inputs[0].default_value = (0.90, 0.90, 0.915, 1.0)
+    w.node_tree.nodes["Background"].inputs[1].default_value = 1.0
+else:
+    w.node_tree.nodes["Background"].inputs[0].default_value = (0.58, 0.59, 0.62, 1.0)
+    w.node_tree.nodes["Background"].inputs[1].default_value = 0.85
 sc.world = w
 
 def area(name, loc, energy, size, rot):
