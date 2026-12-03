@@ -106,8 +106,7 @@ def load_entry(entry):
     scale = entry.get("scale", 1.0)
     if scale != 1.0:
         for o in new:
-            if o.type == 'ARMATURE':
-                o.scale = (scale, scale, scale)
+            o.scale = (o.scale.x * scale, o.scale.y * scale, o.scale.z * scale)
     act_name = entry.get("action")
     if act_name:
         for o in new:

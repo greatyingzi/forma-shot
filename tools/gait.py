@@ -182,14 +182,85 @@ def build(plan_name, gait_name, p):
     body += " | move(0,0,%s)" % f(-(lowest) - bob + bob)
     return "\n".join(parts) + "\nobj = " + body + "\n"
 
+def stride_of(plan_name, gait_name):
+    plan = PLANS[plan_name]
+    g = plan["gaits"][gait_name]
+    leg = max(lb["segments"][0][0] + (lb["segments"][1][0] if len(lb["segments"]) > 1 else 0)
+              for lb in plan["limbs"] if lb["kind"] == "leg")
+    return 2.0 * leg * math.sin(math.radians(g["amp"]))
+
+def render_timeline(tl, frames, out_prefix):
+    plan_name = tl["plan"]
+    plan = PLANS[plan_name]
+    fps = tl.get("fps", 24)
+    start = tl.get("start", [0.0, 0.0, 0.0])
+    heading = tl.get("heading", 0.0)
+    segs = tl["segments"]
+    px, py_, pz = start
+    phase = 0.0
+    speed = 0.0
+    outdir = os.path.dirname(out_prefix) or "."
+    os.makedirs(outdir, exist_ok=True)
+
+    def seg_at(t):
+        for s in segs:
+            if t <= s["to"]:
+                return s
+        return segs[-1]
+
+    total = segs[-1]["to"]
+    for i in range(frames):
+        t = i / float(fps)
+        s = seg_at(t)
+        target_v = s.get("speed", 0.0)
+        turn = s.get("turn", 0.0)          # degrees over this segment
+        seg_len = max(1e-6, s["to"] - (segs[segs.index(s) - 1]["to"] if segs.index(s) > 0 else 0.0))
+        turn_rate = turn / seg_len
+        # smooth speed towards the segment target (0.35 s ramp) -> no sudden stops
+        speed += (target_v - speed) * min(1.0, (1.0 / fps) / 0.35)
+        heading += turn_rate / fps
+        gait_name = s.get("gait", "walk")
+        stride = stride_of(plan_name, gait_name) or 1e-6
+        freq = speed / stride if speed > 1e-4 else plan["gaits"][gait_name]["freq"] * 0.35
+        phase += freq / fps
+        ref = max(0.15, min(1.0, speed / max(1e-6, stride * plan["gaits"][gait_name]["freq"])))
+        # scale amplitude with speed so a slow stop actually stops the legs
+        saved = plan["gaits"][gait_name]["amp"]
+        plan["gaits"][gait_name]["amp"] = saved * ref
+        txt = build(plan_name, gait_name, phase)
+        plan["gaits"][gait_name]["amp"] = saved
+        rad = math.radians(heading)
+        px += math.sin(rad) * speed / fps
+        py_ += math.cos(rad) * speed / fps
+        body = txt.rstrip("\n")
+        body = body.rstrip() + "\n"
+        # bake world transform into the geometry (heading about +Z, then translate)
+        body = body.replace("\nobj = ", "\nobj0 = ").rstrip("\n")
+        body += "\nobj = obj0 | rot(0,0,%s) | move(%s,%s,%s)\n" % (f(heading), f(px), f(py_), f(pz))
+        fp = "%s_%04d.forma" % (out_prefix, i)
+        open(fp, "w").write(body)
+        glb = "%s_%04d.glb" % (out_prefix, i)
+        r = subprocess.run([FORM, "eval", "--no-strict", "--out", glb, fp], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("FAIL", i, (r.stdout or r.stderr)[-300:]); sys.exit(1)
+    print("TIMELINE_OK frames=%d plan=%s dist=%.2fm" % (frames, plan_name, math.hypot(px - start[0], py_ - start[1])))
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--plan", required=True, choices=list(PLANS))
-    ap.add_argument("--gait", required=True)
+    ap.add_argument("--plan", choices=list(PLANS))
+    ap.add_argument("--gait")
+    ap.add_argument("--timeline", help="timeline json: segments with speed/turn")
     ap.add_argument("--frames", type=int, default=24)
     ap.add_argument("--cycles", type=float, default=1.0)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    if args.timeline:
+        tl = json.load(open(args.timeline))
+        n = args.frames or int(round(tl["segments"][-1]["to"] * tl.get("fps", 24)))
+        render_timeline(tl, n, args.out)
+        return
+    if not args.plan or not args.gait:
+        raise SystemExit("need --plan and --gait (or --timeline)")
     outdir = os.path.dirname(args.out) or "."
     os.makedirs(outdir, exist_ok=True)
     for i in range(args.frames):
