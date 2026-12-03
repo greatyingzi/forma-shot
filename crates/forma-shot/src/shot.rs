@@ -161,6 +161,15 @@ impl Shot {
         let (rot, pos) = keys_at(&self.actors, t);
         (rot.to_radians(), pos)
     }
+    /// Frame-sequence file names: "father_%04d.glb" resolves per frame, which is
+    /// how a procedurally re-posed mesh (real leg motion) is played back without
+    /// a skinning system.
+    pub fn is_sequence(file: &str) -> bool {
+        file.contains("%04d")
+    }
+    pub fn seq_file(file: &str, frame: usize) -> String {
+        file.replace("%04d", &format!("{:04}", frame))
+    }
     /// Transform for one scene entry at time t (radians + world offset).
     pub fn entry_at(keys: &[ActorKey], t: f64) -> (f64, [f64; 3]) {
         let (rot, pos) = keys_at(keys, t);

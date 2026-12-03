@@ -60,13 +60,42 @@ area("fill", (-8.0, -5.0, 5.0), 1200, 9.0, (math.radians(70), 0, math.radians(-6
 area("rim",  (0.0, 9.0, 7.0), 2200, 7.0, (math.radians(-42), 0, math.radians(180)))
 
 # ---------- import scenes ----------
-def load_entry(entry):
+def resolve(entry, frame=None):
     path = entry["file"]
+    if "%04d" in path:
+        if frame is None:
+            frame = 0
+        path = path.replace("%04d", "%04d" % frame)
     if not os.path.isabs(path):
         path = os.path.join(here, path)
+    return path
+
+def import_mesh(path):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=path)
-    new = [o for o in bpy.data.objects if o not in before]
+    return [o for o in bpy.data.objects if o not in before]
+
+def make_clay(name, albedo):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    g = max(0.05, min(1.0, 0.92 * albedo))
+    b.inputs["Base Color"].default_value = (g, g, g * 1.005, 1.0)
+    b.inputs["Roughness"].default_value = 0.72
+    return m
+
+def apply_clay(objs, mat):
+    for o in objs:
+        if o.type != 'MESH':
+            continue
+        o.data.materials.clear()
+        o.data.materials.append(mat)
+        for p in o.data.polygons:
+            p.material_index = 0
+
+def load_entry(entry):
+    path = resolve(entry)
+    new = import_mesh(path)
     empty = bpy.data.objects.new("rig_" + os.path.basename(entry["file"]), None)
     sc.collection.objects.link(empty)
     for o in new:
@@ -80,21 +109,9 @@ if not entries and shot.get("scene"):
 rigs = []
 for e in entries:
     empty, objs, albedo = load_entry(e)
-    # clay override: single matte material, albedo scales the value
-    m = bpy.data.materials.new("clay_" + os.path.basename(e["file"]))
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    g = max(0.05, min(1.0, 0.92 * albedo))
-    b.inputs["Base Color"].default_value = (g, g, g * 1.005, 1.0)
-    b.inputs["Roughness"].default_value = 0.72
-    for o in objs:
-        if o.type != 'MESH':
-            continue
-        o.data.materials.clear()
-        o.data.materials.append(m)
-        for p in o.data.polygons:
-            p.material_index = 0
-    rigs.append((empty, e.get("keys", [])))
+    mat = make_clay("clay_" + os.path.basename(e["file"]), albedo)
+    apply_clay(objs, mat)
+    rigs.append((empty, e.get("keys", []), e, mat))
 
 # ---------- ground ----------
 bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, -0.201))
@@ -122,7 +139,7 @@ def key_empty(empty, keys):
         empty.keyframe_insert("location", frame=fr)
         empty.keyframe_insert("rotation_euler", frame=fr)
 
-for empty, keys in rigs:
+for empty, keys, e, mat in rigs:
     key_empty(empty, keys)
 
 cams = shot.get("camera", [])
@@ -149,8 +166,17 @@ if still is not None:
     bpy.ops.render.render(write_still=True)
     print("STILL_OK frame=%d path=%s" % (fr, sc.render.filepath))
 else:
+    seq_rigs = [(empty, e, mat) for (empty, keys, e, mat) in rigs if "%04d" in e["file"]]
     for fr in range(1, n_frames + 1):
         sc.frame_set(fr)
+        # swap in this frame's mesh for any sequence entry
+        for empty, e, mat in seq_rigs:
+            for child in list(empty.children):
+                bpy.data.objects.remove(child, do_unlink=True)
+            new = import_mesh(resolve(e, fr - 1))
+            for o in new:
+                o.parent = empty
+            apply_clay(new, mat)
         sc.render.filepath = os.path.join(outdir, "f%04d.png" % (fr - 1))
         bpy.ops.render.render(write_still=True)
     print("SEQ_OK frames=%d wall=%.1fs per=%.2fs" % (n_frames, time.time() - t0, (time.time() - t0) / n_frames))

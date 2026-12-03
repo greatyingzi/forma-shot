@@ -116,10 +116,18 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     }
     let mut meshes = Vec::new();
     for (file, keys, _albedo) in &entries {
-        let p = if Path::new(file).is_absolute() { Path::new(file).to_path_buf() } else { base.join(file) };
-        let mesh = glb::load(&p.to_string_lossy())?;
-        meshes.push((mesh, keys.clone()));
+        if Shot::is_sequence(file) {
+            // loaded per frame; keep a placeholder mesh to size the bbox
+            let first = base.join(Shot::seq_file(file, 0));
+            let mesh = glb::load(&first.to_string_lossy())?;
+            meshes.push((mesh, keys.clone()));
+        } else {
+            let p = if Path::new(file).is_absolute() { Path::new(file).to_path_buf() } else { base.join(file) };
+            let mesh = glb::load(&p.to_string_lossy())?;
+            meshes.push((mesh, keys.clone()));
+        }
     }
+    let mut seq_meshes: Vec<Option<glb::Mesh>> = meshes.iter().map(|_| None).collect();
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("mkdir {}: {}", out_dir, e))?;
 
     let (w, h) = shot.size();
@@ -182,7 +190,16 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
         for (idx, (mesh, keys)) in meshes.iter().enumerate() {
             let (angle, offset) = Shot::entry_at(keys, t);
             let albedo = entries[idx].2;
-            canvas.draw(mesh, &view, angle, V3::new(offset[0], offset[1], offset[2]), albedo);
+            let draw_mesh: &glb::Mesh = if Shot::is_sequence(&entries[idx].0) {
+                let fname = Shot::seq_file(&entries[idx].0, f);
+                let p = if Path::new(&fname).is_absolute() { Path::new(&fname).to_path_buf() } else { base.join(&fname) };
+                let loaded = glb::load(&p.to_string_lossy())?;
+                seq_meshes[idx] = Some(loaded);
+                seq_meshes[idx].as_ref().unwrap()
+            } else {
+                mesh
+            };
+            canvas.draw(draw_mesh, &view, angle, V3::new(offset[0], offset[1], offset[2]), albedo);
         }
         let mut frame = downsample(&canvas.finish(), ssaa);
         if shot.ao.unwrap_or(true) {
