@@ -1,0 +1,51 @@
+Forma fork — license & provenance notice
+========================================
+
+Upstream: https://github.com/wrong-nebula/forma
+Fork:     https://github.com/greatyingzi/forma
+Fork maintained by: greatyingzi <android_li@foxmail.com>
+
+BASE OF THIS FORK
+-----------------
+Pinned to upstream tag v0.4.1, commit 53bfeb4 (2026-12-03 08:47 +0900),
+the last upstream commit published under the MIT License.
+
+Upstream switched the licence to GPL-3.0-or-later in commit 2d6fa78
+("chore: switch license to GPL-3.0-or-later and release v0.4.2",
+2026-12-03 09:56 +0900, tag v0.4.2). That relicensing is prospective: copies
+obtained under MIT (i.e. everything up to and including 53bfeb4) remain
+usable, modifiable and redistributable under MIT. This fork deliberately
+builds on that snapshot so that its own additions can be distributed under
+terms of our choosing.
+
+The MIT LICENSE file is kept byte-identical to upstream's v0.4.1 version:
+
+    MIT License
+    Copyright (c) 2026 wrong-nebula
+
+Modifications made in this fork are released under the MIT License as well.
+Third-party Rust dependencies are all permissive (MIT / Apache-2.0 / Unlicense /
+Unicode-3.0, see Cargo.lock); no copyleft code is vendored.
+
+PURPOSE OF THIS FORK
+--------------------
+Add a dedicated white-model (greybox / clay) shot renderer, `forma-shot`:
+scene.forma + shot.json -> frames {rgb, depth, normal, mask} -> mp4, for
+conditioning video-generation models. Scope is deliberately narrow: structure
+only, no textures, no GI, no beauty rendering.
+
+TRADEMARK / NAMING
+------------------
+MIT grants no trademark rights. This fork is not affiliated with, sponsored by,
+or endorsed by the upstream author. The npm package name `forma-3d` belongs to
+upstream and is not used by this fork. Upstream's feature claims and benchmark
+figures are not restated here.
+
+NOTE ON UPSTREAM CONTRIBUTIONS
+------------------------------
+Upstream merged external pull requests (e.g. #3, #4 by @gluneau) before the
+relicensing commit. A MIT -> GPL relicense is only effective with the consent of
+all copyright holders of the merged code; the v0.4.2 LICENSE replaced the whole
+notice with a single upstream copyright line. This does not affect this fork,
+which stays on the MIT snapshot, but it is worth knowing if you plan to depend
+on upstream v0.4.2+.
