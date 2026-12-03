@@ -7,12 +7,14 @@ members = [
     "crates/forma-mcp",
     "crates/forma-server",
     "crates/forma-wasm",
+    "crates/forma-shot",
 ]
 default-members = [
     "crates/forma-core",
     "crates/forma-lang",
     "crates/forma-cli",
     "crates/forma-mcp",
+    "crates/forma-shot",
 ]
 
 [workspace.package]

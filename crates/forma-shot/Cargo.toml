@@ -1,0 +1,14 @@
+[package]
+name = "forma-shot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "White-model (greybox) shot renderer for video-generation conditioning"
+
+[[bin]]
+name = "forma-shot"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

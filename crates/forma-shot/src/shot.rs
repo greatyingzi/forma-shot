@@ -1,0 +1,140 @@
+//! Shot description: camera path + actor (rigid) keyframes + output channels.
+
+use serde::Deserialize;
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct CamKey {
+    pub t: f64,
+    pub pos: [f64; 3],
+    pub target: [f64; 3],
+    #[serde(default)]
+    pub lens: Option<f64>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ActorKey {
+    pub t: f64,
+    /// Rotation about +Z, degrees.
+    #[serde(default)]
+    pub rot_z: Option<f64>,
+    #[serde(default)]
+    pub pos: Option<[f64; 3]>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Shot {
+    pub scene: String,
+    #[serde(default)]
+    pub size: Option<[usize; 2]>,
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub ssaa: Option<usize>,
+    #[serde(default)]
+    pub channels: Option<Vec<String>>,
+    #[serde(default)]
+    pub bg: Option<u8>,
+    /// Screen-space ambient occlusion. Default: true.
+    #[serde(default)]
+    pub ao: Option<bool>,
+    /// Draw crease/silhouette outlines into the clay channel. Default: true.
+    #[serde(default)]
+    pub outline: Option<bool>,
+    /// Outline darkening, 0..1. Default 0.42.
+    #[serde(default)]
+    pub outline_strength: Option<f32>,
+    #[serde(default)]
+    pub camera: Vec<CamKey>,
+    #[serde(default)]
+    pub actors: Vec<ActorKey>,
+}
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
+
+impl Shot {
+    pub fn fps(&self) -> f64 {
+        self.fps.unwrap_or(24.0)
+    }
+    pub fn duration(&self) -> f64 {
+        self.duration.unwrap_or(4.0)
+    }
+    pub fn size(&self) -> (usize, usize) {
+        let s = self.size.unwrap_or([1280, 720]);
+        (s[0].max(16), s[1].max(16))
+    }
+    pub fn ssaa(&self) -> usize {
+        self.ssaa.unwrap_or(2).clamp(1, 4)
+    }
+    pub fn wants(&self, channel: &str) -> bool {
+        match &self.channels {
+            Some(list) => list.iter().any(|c| c == channel),
+            None => true,
+        }
+    }
+    /// Interpolates the camera at time t; falls back to a default framing.
+    pub fn camera_at(&self, t: f64) -> (([f64; 3], [f64; 3]), f64) {
+        if self.camera.is_empty() {
+            return (([4.0, -5.0, 1.8], [0.0, 0.0, 0.9]), 50.0);
+        }
+        if self.camera.len() == 1 || t <= self.camera[0].t {
+            let k = &self.camera[0];
+            return ((k.pos, k.target), k.lens.unwrap_or(50.0));
+        }
+        let last = &self.camera[self.camera.len() - 1];
+        if t >= last.t {
+            return ((last.pos, last.target), last.lens.unwrap_or(50.0));
+        }
+        for i in 0..self.camera.len() - 1 {
+            let a = &self.camera[i];
+            let b = &self.camera[i + 1];
+            if t >= a.t && t <= b.t {
+                let span = (b.t - a.t).max(1e-9);
+                let u = (t - a.t) / span;
+                let lens = lerp(a.lens.unwrap_or(50.0), b.lens.unwrap_or(50.0), u);
+                return ((lerp3(a.pos, b.pos, u), lerp3(a.target, b.target, u)), lens);
+            }
+        }
+        ((last.pos, last.target), last.lens.unwrap_or(50.0))
+    }
+    /// Actor rigid transform at time t (rotation in radians, world offset).
+    pub fn actor_at(&self, t: f64) -> (f64, [f64; 3]) {
+        if self.actors.is_empty() {
+            return (0.0, [0.0, 0.0, 0.0]);
+        }
+        let first = &self.actors[0];
+        let last = &self.actors[self.actors.len() - 1];
+        let (rot, pos) = if t <= first.t {
+            (first.rot_z.unwrap_or(0.0), first.pos.unwrap_or([0.0, 0.0, 0.0]))
+        } else if t >= last.t {
+            (last.rot_z.unwrap_or(0.0), last.pos.unwrap_or([0.0, 0.0, 0.0]))
+        } else {
+            let mut out = (0.0, [0.0, 0.0, 0.0]);
+            for i in 0..self.actors.len() - 1 {
+                let a = &self.actors[i];
+                let b = &self.actors[i + 1];
+                if t >= a.t && t <= b.t {
+                    let u = (t - a.t) / (b.t - a.t).max(1e-9);
+                    out = (
+                        lerp(a.rot_z.unwrap_or(0.0), b.rot_z.unwrap_or(0.0), u),
+                        lerp3(
+                            a.pos.unwrap_or([0.0, 0.0, 0.0]),
+                            b.pos.unwrap_or([0.0, 0.0, 0.0]),
+                            u,
+                        ),
+                    );
+                    break;
+                }
+            }
+            out
+        };
+        (rot.to_radians(), pos)
+    }
+}

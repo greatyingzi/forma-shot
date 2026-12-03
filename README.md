@@ -1,3 +1,9 @@
+> **This is a fork — [greatyingzi/forma-shot](https://github.com/greatyingzi/forma-shot).**
+> It adds `forma-shot`, a white-model (greybox) shot renderer that emits
+> clay / depth / normal / mask conditioning frames for video-generation models.
+> Based on upstream forma **v0.4.1 (MIT)**; upstream relicensed to GPL in v0.4.2,
+> so this fork deliberately stays on the MIT snapshot. See [NOTICE](NOTICE).
+
 # Forma
 
 **A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**

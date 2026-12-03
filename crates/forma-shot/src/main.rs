@@ -1,0 +1,282 @@
+//! forma-shot — white-model (greybox) shot renderer.
+//!
+//!   forma-shot info  <mesh.glb>
+//!   forma-shot build <shot.json> --out <dir> [--encode] [--ssaa N] [--size WxH]
+
+mod glb;
+mod math;
+mod raster;
+mod shot;
+
+use math::{lens_to_fovy, look_at, V3};
+use raster::{downsample, outline, render, ssao, write_depth_pgm, write_mask_pgm, write_ppm, Params};
+use shot::Shot;
+use std::path::Path;
+use std::process::Command;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        eprintln!("forma-shot — white-model shot renderer (fork of forma v0.4.1, MIT)");
+        eprintln!();
+        eprintln!("usage:");
+        eprintln!("  forma-shot info  <mesh.glb>");
+        eprintln!("  forma-shot build <shot.json> --out <dir> [--encode] [--ssaa N] [--size WxH]");
+        std::process::exit(2);
+    }
+    let result = match args[0].as_str() {
+        "info" => cmd_info(&args[1..]),
+        "build" => cmd_build(&args[1..]),
+        other => Err(format!("unknown command '{}'", other)),
+    };
+    if let Err(e) = result {
+        eprintln!("error: {}", e);
+        std::process::exit(1);
+    }
+}
+
+fn cmd_info(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("info: missing <mesh.glb>")?;
+    let mesh = glb::load(path)?;
+    println!("file     : {}", path);
+    println!("triangles: {}", mesh.tri_count());
+    println!("bbox min : {:.3} {:.3} {:.3}", mesh.bmin.x, mesh.bmin.y, mesh.bmin.z);
+    println!("bbox max : {:.3} {:.3} {:.3}", mesh.bmax.x, mesh.bmax.y, mesh.bmax.z);
+    let c = mesh.center();
+    println!("center   : {:.3} {:.3} {:.3}  radius {:.3}", c.x, c.y, c.z, mesh.radius());
+    Ok(())
+}
+
+fn cmd_build(args: &[String]) -> Result<(), String> {
+    let mut shot_path: Option<String> = None;
+    let mut out_dir: Option<String> = None;
+    let mut encode = false;
+    let mut ssaa_override: Option<usize> = None;
+    let mut size_override: Option<(usize, usize)> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" => {
+                i += 1;
+                out_dir = Some(args.get(i).ok_or("--out needs a directory")?.clone());
+            }
+            "--encode" => encode = true,
+            "--ssaa" => {
+                i += 1;
+                ssaa_override = Some(
+                    args.get(i)
+                        .ok_or("--ssaa needs a number")?
+                        .parse()
+                        .map_err(|_| "--ssaa must be a number")?,
+                );
+            }
+            "--size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--size needs WxH")?;
+                let parts: Vec<&str> = s.split('x').collect();
+                if parts.len() != 2 {
+                    return Err("--size must look like 1280x720".into());
+                }
+                let w: usize = parts[0].parse().map_err(|_| "bad width")?;
+                let h: usize = parts[1].parse().map_err(|_| "bad height")?;
+                size_override = Some((w, h));
+            }
+            other => {
+                if shot_path.is_none() {
+                    shot_path = Some(other.to_string());
+                } else {
+                    return Err(format!("unexpected argument '{}'", other));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let shot_path = shot_path.ok_or("build: missing <shot.json>")?;
+    let out_dir = out_dir.unwrap_or_else(|| "frames".to_string());
+    let text = std::fs::read_to_string(&shot_path).map_err(|e| format!("read {}: {}", shot_path, e))?;
+    let mut shot: Shot = serde_json::from_str(&text).map_err(|e| format!("parse shot: {}", e))?;
+    if let Some((w, h)) = size_override {
+        shot.size = Some([w, h]);
+    }
+    if let Some(s) = ssaa_override {
+        shot.ssaa = Some(s);
+    }
+
+    let scene_path = if Path::new(&shot.scene).is_absolute() {
+        shot.scene.clone()
+    } else {
+        Path::new(&shot_path)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(&shot.scene)
+            .to_string_lossy()
+            .to_string()
+    };
+    let mesh = glb::load(&scene_path)?;
+
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("mkdir {}: {}", out_dir, e))?;
+
+    let (w, h) = shot.size();
+    let fps = shot.fps();
+    let n_frames = ((shot.duration() * fps).round() as usize).max(1);
+    let (cx, cy) = (w, h);
+    let ssaa = shot.ssaa();
+    let bg = shot.bg.unwrap_or(236);
+
+    // Global depth range across the whole shot: constant near/far keeps the
+    // depth channel temporally stable (per-frame auto-ranging causes flicker).
+    let center = mesh.center();
+    let radius = mesh.radius().max(1e-3);
+    let mut dmin = f64::INFINITY;
+    let mut dmax = 0.0f64;
+    for f in 0..=n_frames {
+        let t = f as f64 / fps;
+        let ((pos, target), _lens) = shot.camera_at(t);
+        let eye = V3::from_slice(&pos);
+        let _ = target;
+        let d = eye.sub(center).len();
+        if d < dmin {
+            dmin = d;
+        }
+        if d > dmax {
+            dmax = d;
+        }
+    }
+    let z_near = (dmin - radius * 1.05).max(0.05) as f32;
+    let z_far = (dmax + radius * 1.05).max((z_near as f64) + 0.1) as f32;
+    let light = V3::new(-0.45, -0.55, 0.70).norm();
+
+    println!(
+        "forma-shot: {} tris | {} frames @ {:.0} fps | {}x{} (ssaa {}) | depth {:.2}..{:.2}",
+        mesh.tri_count(),
+        n_frames,
+        fps,
+        cx,
+        cy,
+        ssaa,
+        z_near,
+        z_far
+    );
+
+    for f in 0..n_frames {
+        let t = f as f64 / fps;
+        let ((pos, target), lens) = shot.camera_at(t);
+        let (angle, offset) = shot.actor_at(t);
+        let eye = V3::from_slice(&pos);
+        let tgt = V3::from_slice(&target);
+        let view = look_at(eye, tgt, V3::new(0.0, 0.0, 1.0));
+        let fovy = lens_to_fovy(lens, cx as f64 / cy as f64);
+        let params = Params {
+            w: cx * ssaa,
+            h: cy * ssaa,
+            fovy,
+            z_near,
+            z_far,
+            light,
+            bg,
+        };
+        let high = render(
+            &mesh,
+            &view,
+            &params,
+            angle,
+            V3::new(offset[0], offset[1], offset[2]),
+        );
+        let mut frame = downsample(&high, ssaa);
+        if shot.ao.unwrap_or(true) {
+            ssao(&mut frame, z_near, z_far, fovy, 0.12, 0.55, 0.02);
+        }
+        if shot.wants("outline") || shot.outline.unwrap_or(true) {
+            let st = shot.outline_strength.unwrap_or(0.42);
+            outline(&mut frame, 0.02, 0.90, st);
+        }
+        let stem = format!("{}/f{:04}", out_dir, f);
+        if shot.wants("rgb") {
+            write_ppm(&format!("{}_rgb.ppm", stem), &frame.rgb, frame.w, frame.h)
+                .map_err(|e| format!("write rgb: {}", e))?;
+        }
+        if shot.wants("depth") {
+            write_depth_pgm(&format!("{}_depth.pgm", stem), &frame.depth, frame.w, frame.h)
+                .map_err(|e| format!("write depth: {}", e))?;
+        }
+        if shot.wants("normal") {
+            let mut nbuf = Vec::with_capacity(frame.w * frame.h * 3);
+            for n in &frame.nrm {
+                nbuf.push(((n[0] * 0.5 + 0.5) * 255.0) as u8);
+                nbuf.push(((n[1] * 0.5 + 0.5) * 255.0) as u8);
+                nbuf.push(((n[2] * 0.5 + 0.5) * 255.0) as u8);
+            }
+            write_ppm(&format!("{}_normal.ppm", stem), &nbuf, frame.w, frame.h)
+                .map_err(|e| format!("write normal: {}", e))?;
+        }
+        if shot.wants("mask") {
+            write_mask_pgm(&format!("{}_mask.pgm", stem), &frame.mask, frame.w, frame.h)
+                .map_err(|e| format!("write mask: {}", e))?;
+        }
+        if f % 24 == 0 || f + 1 == n_frames {
+            println!("  frame {}/{}", f + 1, n_frames);
+        }
+    }
+
+    println!("wrote {} frames to {}", n_frames, out_dir);
+    if encode {
+        encode_channels(&out_dir, fps, &shot);
+    } else {
+        println!(
+            "encode: ffmpeg -framerate {:.0} -i {}/f%04d_rgb.ppm -c:v libx264 -pix_fmt yuv420p out.mp4",
+            fps, out_dir
+        );
+    }
+    Ok(())
+}
+
+fn ffmpeg_bin() -> String {
+    std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
+}
+
+fn run(cmd: &mut Command) -> Result<(), String> {
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("ffmpeg exited with {:?}", s.code())),
+        Err(e) => Err(format!("cannot run ffmpeg: {} (set FFMPEG=/path/to/ffmpeg)", e)),
+    }
+}
+
+fn encode_channels(out_dir: &str, fps: f64, shot: &Shot) {
+    let ff = ffmpeg_bin();
+    let jobs: [(&str, &str, &str, bool); 4] = [
+        ("rgb", "%04d_rgb.ppm", "clay.mp4", false),
+        ("depth", "%04d_depth.pgm", "depth.mp4", true),
+        ("normal", "%04d_normal.ppm", "normal.mp4", false),
+        ("mask", "%04d_mask.pgm", "mask.mp4", true),
+    ];
+    for (channel, pattern, out, gray) in jobs {
+        if !shot.wants(channel) {
+            continue;
+        }
+        let mut cmd = Command::new(&ff);
+        cmd.arg("-y")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-framerate")
+            .arg(format!("{:.3}", fps))
+            .arg("-i")
+            .arg(format!("{}/f{}", out_dir, pattern));
+        if gray {
+            cmd.arg("-vf").arg("format=gray");
+        }
+        cmd.arg("-c:v")
+            .arg("libx264")
+            .arg("-pix_fmt")
+            .arg("yuv420p")
+            .arg("-crf")
+            .arg("18")
+            .arg(format!("{}/{}", out_dir, out));
+        match run(&mut cmd) {
+            Ok(()) => println!("  encoded {}", out),
+            Err(e) => eprintln!("  encode {} failed: {}", out, e),
+        }
+    }
+}

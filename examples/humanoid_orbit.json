@@ -1,0 +1,56 @@
+{
+  "scene": "humanoid.glb",
+  "size": [
+    1280,
+    720
+  ],
+  "fps": 24,
+  "duration": 4,
+  "ssaa": 2,
+  "channels": [
+    "rgb",
+    "depth",
+    "normal",
+    "mask"
+  ],
+  "camera": [
+    {
+      "t": 0,
+      "pos": [
+        3.4,
+        -4.6,
+        1.75
+      ],
+      "target": [
+        0,
+        0,
+        0.95
+      ],
+      "lens": 50
+    },
+    {
+      "t": 4,
+      "pos": [
+        -3.4,
+        -4.6,
+        1.75
+      ],
+      "target": [
+        0,
+        0,
+        0.95
+      ],
+      "lens": 50
+    }
+  ],
+  "actors": [
+    {
+      "t": 0,
+      "rot_z": 0
+    },
+    {
+      "t": 4,
+      "rot_z": 30
+    }
+  ]
+}

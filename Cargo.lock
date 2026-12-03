@@ -50,6 +50,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forma-shot"
+version = "0.4.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forma-wasm"
 version = "0.4.1"
 dependencies = [

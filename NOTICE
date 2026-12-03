@@ -2,7 +2,7 @@ Forma fork — license & provenance notice
 ========================================
 
 Upstream: https://github.com/wrong-nebula/forma
-Fork:     https://github.com/greatyingzi/forma
+Fork:     https://github.com/greatyingzi/forma-shot-shot
 Fork maintained by: greatyingzi <android_li@foxmail.com>
 
 BASE OF THIS FORK
@@ -49,3 +49,8 @@ all copyright holders of the merged code; the v0.4.2 LICENSE replaced the whole
 notice with a single upstream copyright line. This does not affect this fork,
 which stays on the MIT snapshot, but it is worth knowing if you plan to depend
 on upstream v0.4.2+.
+
+RENAMED
+-------
+The GitHub fork was renamed from `greatyingzi/forma` to `greatyingzi/forma-shot`
+to make its scope explicit. The upstream parent relationship is preserved.
