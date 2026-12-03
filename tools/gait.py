@@ -232,11 +232,12 @@ def render_timeline(tl, frames, out_prefix):
         rad = math.radians(heading)
         px += math.sin(rad) * speed / fps
         py_ += math.cos(rad) * speed / fps
-        body = txt.rstrip("\n")
-        body = body.rstrip() + "\n"
-        # bake world transform into the geometry (heading about +Z, then translate)
-        body = body.replace("\nobj = ", "\nobj0 = ").rstrip("\n")
-        body += "\nobj = obj0 | rot(0,0,%s) | move(%s,%s,%s)\n" % (f(heading), f(px), f(py_), f(pz))
+        # Emit each part with the world transform baked in and skip the union:
+        # a z-buffered renderer is happy with overlapping parts, and skipping the
+        # boolean pass is what makes per-frame regeneration cheap.
+        lines = [l for l in txt.split("\n") if l.strip() and not l.startswith("obj = ")]
+        body = "\n".join(l + " | rot(0,0,%s) | move(%s,%s,%s)" % (f(heading), f(px), f(py_), f(pz))
+                          for l in lines if " = " in l) + "\n"
         fp = "%s_%04d.forma" % (out_prefix, i)
         open(fp, "w").write(body)
         glb = "%s_%04d.glb" % (out_prefix, i)

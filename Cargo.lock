@@ -53,6 +53,8 @@ dependencies = [
 name = "forma-shot"
 version = "0.4.1"
 dependencies = [
+ "forma-core",
+ "forma-lang",
  "serde",
  "serde_json",
 ]

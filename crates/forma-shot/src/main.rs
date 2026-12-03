@@ -3,6 +3,7 @@
 //!   forma-shot info  <mesh.glb>
 //!   forma-shot build <shot.json> --out <dir> [--encode] [--clean] [--ssaa N] [--size WxH]
 
+mod geo;
 mod glb;
 mod math;
 mod object;
@@ -200,6 +201,16 @@ fn cmd_object(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Load a scene entry: .forma sources are evaluated in-process, everything else
+/// goes through the GLB reader.
+fn load_any(p: &std::path::Path) -> Result<glb::Mesh, String> {
+    if p.extension().map(|e| e == "forma").unwrap_or(false) {
+        let src = std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p.display(), e))?;
+        return geo::eval_forma(&src).map_err(|e| format!("{}: {}", p.display(), e));
+    }
+    glb::load(&p.to_string_lossy())
+}
+
 fn cmd_build(args: &[String]) -> Result<(), String> {
     let mut shot_path: Option<String> = None;
     let mut out_dir: Option<String> = None;
@@ -269,14 +280,16 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     }
     let mut meshes = Vec::new();
     for (file, keys, _albedo) in &entries {
+        let resolve = |f: &str| -> std::path::PathBuf {
+            if Path::new(f).is_absolute() { Path::new(f).to_path_buf() } else { base.join(f) }
+        };
         if Shot::is_sequence(file) {
             // loaded per frame; keep a placeholder mesh to size the bbox
-            let first = base.join(Shot::seq_file(file, 0));
-            let mesh = glb::load(&first.to_string_lossy())?;
+            let first = resolve(&Shot::seq_file(file, 0));
+            let mesh = load_any(&first)?;
             meshes.push((mesh, keys.clone()));
         } else {
-            let p = if Path::new(file).is_absolute() { Path::new(file).to_path_buf() } else { base.join(file) };
-            let mesh = glb::load(&p.to_string_lossy())?;
+            let mesh = load_any(&resolve(file))?;
             meshes.push((mesh, keys.clone()));
         }
     }
@@ -340,7 +353,7 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
             let draw_mesh: &glb::Mesh = if Shot::is_sequence(&entries[idx].0) {
                 let fname = Shot::seq_file(&entries[idx].0, f);
                 let p = if Path::new(&fname).is_absolute() { Path::new(&fname).to_path_buf() } else { base.join(&fname) };
-                local = Some(glb::load(&p.to_string_lossy())?);
+                local = Some(load_any(&p)?);
                 local.as_ref().unwrap()
             } else {
                 mesh
