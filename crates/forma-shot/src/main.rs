@@ -53,6 +53,7 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     let mut encode = false;
     let mut ssaa_override: Option<usize> = None;
     let mut size_override: Option<(usize, usize)> = None;
+    let mut clean = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -62,6 +63,10 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
                 out_dir = Some(args.get(i).ok_or("--out needs a directory")?.clone());
             }
             "--encode" => encode = true,
+            "--clean" => {
+                encode = true;
+                clean = true;
+            }
             "--ssaa" => {
                 i += 1;
                 ssaa_override = Some(
@@ -221,8 +226,25 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     }
 
     println!("wrote {} frames to {}", n_frames, out_dir);
+    if clean && !encode {
+        return Err("--clean requires --encode".into());
+    }
     if encode {
         encode_channels(&out_dir, fps, &shot);
+        if clean {
+            let mut removed = 0usize;
+            if let Ok(rd) = std::fs::read_dir(&out_dir) {
+                for entry in rd.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('f') && (name.ends_with(".ppm") || name.ends_with(".pgm")) {
+                        if std::fs::remove_file(entry.path()).is_ok() {
+                            removed += 1;
+                        }
+                    }
+                }
+            }
+            println!("  cleaned {} intermediate frame files", removed);
+        }
     } else {
         println!(
             "encode: ffmpeg -framerate {:.0} -i {}/f%04d_rgb.ppm -c:v libx264 -pix_fmt yuv420p out.mp4",
