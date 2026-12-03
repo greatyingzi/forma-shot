@@ -25,6 +25,11 @@ pub struct ActorKey {
 #[derive(Deserialize, Debug, Clone)]
 pub struct SceneEntry {
     pub file: String,
+    /// Grey value multiplier for this object (0..1). Layering objects by albedo
+    /// is what makes a single-colour greybox readable: 0.90 foreground,
+    /// 0.78 mid, 0.66 background reads like depth even in flat shading.
+    #[serde(default)]
+    pub albedo: Option<f64>,
     #[serde(default)]
     pub keys: Vec<ActorKey>,
 }
@@ -117,14 +122,14 @@ impl Shot {
         }
     }
     /// All meshes to draw, each with its own keyframe track.
-    pub fn entries(&self) -> Vec<(String, Vec<ActorKey>)> {
+    pub fn entries(&self) -> Vec<(String, Vec<ActorKey>, f64)> {
         if !self.scenes.is_empty() {
             self.scenes
                 .iter()
-                .map(|s| (s.file.clone(), s.keys.clone()))
+                .map(|s| (s.file.clone(), s.keys.clone(), s.albedo.unwrap_or(1.0)))
                 .collect()
         } else if let Some(s) = &self.scene {
-            vec![(s.clone(), self.actors.clone())]
+            vec![(s.clone(), self.actors.clone(), 1.0)]
         } else {
             Vec::new()
         }

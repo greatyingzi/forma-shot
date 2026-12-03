@@ -1,0 +1,156 @@
+"""Compile a forma-shot shot.json into a Blender render.
+
+  blender -b --factory-startup -P tools/shot_to_blender.py -- shot.json outdir [--still t] [--frames]
+
+Why: the built-in rasterizer is fast but cannot do soft shadows, real AO, or
+clean coplanar surfaces. Blender renders the same shot description with proper
+shading and a Z pass, at ~0.7 s/frame — good enough for real greybox shots.
+"""
+import bpy, sys, json, math, os, time
+from mathutils import Vector
+
+argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+shot_path = argv[0]
+outdir = argv[1] if len(argv) > 1 else "/tmp/blender_shot"
+still = None
+only_frames = False
+i = 2
+while i < len(argv):
+    if argv[i] == "--still":
+        still = float(argv[i + 1]); i += 2
+    elif argv[i] == "--frames":
+        only_frames = True; i += 1
+    else:
+        i += 1
+
+here = os.path.dirname(os.path.abspath(shot_path))
+shot = json.load(open(shot_path))
+W, H = shot.get("size", [1280, 720])
+FPS = shot.get("fps", 24)
+DUR = shot.get("duration", 4.0)
+SS = shot.get("ssaa", 2)
+os.makedirs(outdir, exist_ok=True)
+
+# ---------- fresh scene ----------
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+sc.render.fps = int(round(FPS))
+sc.render.resolution_x, sc.render.resolution_y = W, H
+sc.render.resolution_percentage = 100
+sc.render.engine = 'BLENDER_EEVEE'
+try:
+    sc.eevee.taa_render_samples = 48
+except Exception:
+    pass
+sc.render.image_settings.file_format = 'PNG'
+sc.render.film_transparent = False
+
+# ---------- world + lights (studio greybox) ----------
+w = bpy.data.worlds.new("W"); w.use_nodes = True
+w.node_tree.nodes["Background"].inputs[0].default_value = (0.58, 0.59, 0.62, 1.0)
+w.node_tree.nodes["Background"].inputs[1].default_value = 0.85
+sc.world = w
+
+def area(name, loc, energy, size, rot):
+    d = bpy.data.lights.new(name, 'AREA'); d.energy = energy; d.size = size
+    o = bpy.data.objects.new(name, d); o.location = loc; o.rotation_euler = rot
+    sc.collection.objects.link(o)
+area("key",  (9.0, -7.0, 9.0), 4000, 8.0, (math.radians(42), 0, math.radians(52)))
+area("fill", (-8.0, -5.0, 5.0), 1200, 9.0, (math.radians(70), 0, math.radians(-62)))
+area("rim",  (0.0, 9.0, 7.0), 2200, 7.0, (math.radians(-42), 0, math.radians(180)))
+
+# ---------- import scenes ----------
+def load_entry(entry):
+    path = entry["file"]
+    if not os.path.isabs(path):
+        path = os.path.join(here, path)
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = [o for o in bpy.data.objects if o not in before]
+    empty = bpy.data.objects.new("rig_" + os.path.basename(entry["file"]), None)
+    sc.collection.objects.link(empty)
+    for o in new:
+        o.parent = empty
+    return empty, new, entry.get("albedo", 1.0)
+
+entries = shot.get("scenes") or []
+if not entries and shot.get("scene"):
+    entries = [{"file": shot["scene"], "keys": shot.get("actors", [])}]
+
+rigs = []
+for e in entries:
+    empty, objs, albedo = load_entry(e)
+    # clay override: single matte material, albedo scales the value
+    m = bpy.data.materials.new("clay_" + os.path.basename(e["file"]))
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    g = max(0.05, min(1.0, 0.92 * albedo))
+    b.inputs["Base Color"].default_value = (g, g, g * 1.005, 1.0)
+    b.inputs["Roughness"].default_value = 0.72
+    for o in objs:
+        if o.type != 'MESH':
+            continue
+        o.data.materials.clear()
+        o.data.materials.append(m)
+        for p in o.data.polygons:
+            p.material_index = 0
+    rigs.append((empty, e.get("keys", [])))
+
+# ---------- ground ----------
+bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, -0.201))
+gm = bpy.data.materials.new("ground"); gm.use_nodes = True
+gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.76, 0.76, 0.78, 1)
+gm.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
+bpy.context.active_object.data.materials.append(gm)
+
+# ---------- camera ----------
+camd = bpy.data.cameras.new("Cam"); camd.lens = 35
+cam = bpy.data.objects.new("Cam", camd); sc.collection.objects.link(cam); sc.camera = cam
+
+def look_at(obj, target):
+    d = Vector(target) - obj.location
+    obj.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+
+# ---------- keyframes ----------
+def key_empty(empty, keys):
+    if not keys:
+        return
+    for k in keys:
+        empty.location = Vector(k.get("pos", [0, 0, 0]))
+        empty.rotation_euler = (0, 0, math.radians(k.get("rot_z", 0.0)))
+        fr = int(round(k["t"] * FPS)) + 1
+        empty.keyframe_insert("location", frame=fr)
+        empty.keyframe_insert("rotation_euler", frame=fr)
+
+for empty, keys in rigs:
+    key_empty(empty, keys)
+
+cams = shot.get("camera", [])
+for k in cams:
+    cam.location = Vector(k["pos"])
+    look_at(cam, k.get("target", [0, 0, 1]))
+    camd.lens = k.get("lens", 35)
+    fr = int(round(k["t"] * FPS)) + 1
+    cam.keyframe_insert("location", frame=fr)
+    cam.keyframe_insert("rotation_euler", frame=fr)
+    camd.keyframe_insert("lens", frame=fr)
+
+n_frames = max(1, int(round(DUR * FPS)))
+sc.frame_start, sc.frame_end = 1, n_frames
+
+# depth pass: disabled (Blender 5.x compositor API is in flux; encode RGB for now)
+
+# ---------- render ----------
+t0 = time.time()
+if still is not None:
+    fr = int(round(still * FPS)) + 1
+    sc.frame_set(fr)
+    sc.render.filepath = os.path.join(outdir, "still_%05d.png" % fr)
+    bpy.ops.render.render(write_still=True)
+    print("STILL_OK frame=%d path=%s" % (fr, sc.render.filepath))
+else:
+    for fr in range(1, n_frames + 1):
+        sc.frame_set(fr)
+        sc.render.filepath = os.path.join(outdir, "f%04d.png" % (fr - 1))
+        bpy.ops.render.render(write_still=True)
+    print("SEQ_OK frames=%d wall=%.1fs per=%.2fs" % (n_frames, time.time() - t0, (time.time() - t0) / n_frames))

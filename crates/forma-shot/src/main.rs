@@ -54,6 +54,7 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     let mut clean = false;
     let mut ssaa_override: Option<usize> = None;
     let mut size_override: Option<(usize, usize)> = None;
+    let mut still: Option<f64> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -61,6 +62,10 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
             "--out" | "-o" => {
                 i += 1;
                 out_dir = Some(args.get(i).ok_or("--out needs a directory")?.clone());
+            }
+            "--still" => {
+                i += 1;
+                still = Some(args.get(i).ok_or("--still needs a time in seconds")?.parse().map_err(|_| "--still must be a number")?);
             }
             "--encode" => encode = true,
             "--clean" => {
@@ -110,7 +115,7 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
         return Err("shot has no scene(s)".into());
     }
     let mut meshes = Vec::new();
-    for (file, keys) in &entries {
+    for (file, keys, _albedo) in &entries {
         let p = if Path::new(file).is_absolute() { Path::new(file).to_path_buf() } else { base.join(file) };
         let mesh = glb::load(&p.to_string_lossy())?;
         meshes.push((mesh, keys.clone()));
@@ -119,7 +124,10 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
 
     let (w, h) = shot.size();
     let fps = shot.fps();
-    let n_frames = ((shot.duration() * fps).round() as usize).max(1);
+    let (n_frames, t_offset) = match still {
+        Some(t) => (1usize, t),
+        None => (((shot.duration() * fps).round() as usize).max(1), 0.0),
+    };
     let ssaa = shot.ssaa();
     let bg = shot.bg.unwrap_or(236);
 
@@ -155,7 +163,7 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
     );
 
     for f in 0..n_frames {
-        let t = f as f64 / fps;
+        let t = if still.is_some() { t_offset } else { f as f64 / fps };
         let ((pos, target), lens) = shot.camera_at(t);
         let eye = V3::from_slice(&pos);
         let tgt = V3::from_slice(&target);
@@ -171,9 +179,10 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
             bg,
         };
         let mut canvas = Canvas::new(&params);
-        for (mesh, keys) in &meshes {
+        for (idx, (mesh, keys)) in meshes.iter().enumerate() {
             let (angle, offset) = Shot::entry_at(keys, t);
-            canvas.draw(mesh, &view, angle, V3::new(offset[0], offset[1], offset[2]));
+            let albedo = entries[idx].2;
+            canvas.draw(mesh, &view, angle, V3::new(offset[0], offset[1], offset[2]), albedo);
         }
         let mut frame = downsample(&canvas.finish(), ssaa);
         if shot.ao.unwrap_or(true) {

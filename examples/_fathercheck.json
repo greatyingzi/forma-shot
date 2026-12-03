@@ -1,0 +1,35 @@
+{
+ "size": [
+  640,
+  480
+ ],
+ "fps": 24,
+ "duration": 0.1,
+ "ssaa": 1,
+ "channels": [
+  "rgb"
+ ],
+ "bg": 230,
+ "camera": [
+  {
+   "t": 0,
+   "pos": [
+    2.6,
+    -3.2,
+    1.7
+   ],
+   "target": [
+    0,
+    0,
+    0.8
+   ],
+   "lens": 55
+  }
+ ],
+ "scenes": [
+  {
+   "file": "father.glb",
+   "albedo": 0.95
+  }
+ ]
+}

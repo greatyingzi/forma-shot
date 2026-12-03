@@ -66,7 +66,7 @@ impl Canvas {
     }
 
     /// Draw one mesh with a rigid (yaw + translation) transform.
-    pub fn draw(&mut self, mesh: &Mesh, view: &M4, angle_rad: f64, offset: V3) {
+    pub fn draw(&mut self, mesh: &Mesh, view: &M4, angle_rad: f64, offset: V3, albedo: f64) {
         let (w, h) = (self.w, self.h);
         for tri in &mesh.tris {
             let mut cam = [[0.0f64; 3]; 3];
@@ -89,7 +89,7 @@ impl Canvas {
             }
             let key = nw.dot(self.light).max(0.0);
             let hemi = (nw.z * 0.5 + 0.5).clamp(0.0, 1.0);
-            let shade = (0.62 + 0.26 * key + 0.12 * hemi).min(1.0);
+            let shade = ((0.62 + 0.26 * key + 0.12 * hemi) * albedo).min(1.0);
             let nv = view_normal(view, nw);
 
             for piece in &pieces {
