@@ -1,0 +1,37 @@
+{
+ "size": [
+  640,
+  480
+ ],
+ "fps": 24,
+ "duration": 0.1,
+ "ssaa": 1,
+ "channels": [
+  "rgb"
+ ],
+ "bg": 235,
+ "camera": [
+  {
+   "t": 0,
+   "pos": [
+    3,
+    -3,
+    1.6
+   ],
+   "target": [
+    0,
+    0,
+    0.7
+   ],
+   "lens": 45
+  }
+ ],
+ "scenes": [
+  {
+   "file": "/tmp/objs/bench.glb",
+   "albedo": 0.95
+  }
+ ],
+ "outline": true,
+ "outline_strength": 0
+}

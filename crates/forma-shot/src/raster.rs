@@ -38,6 +38,7 @@ pub struct Canvas {
     tan_half: f64,
     aspect: f64,
     light: V3,
+    pub cull: bool,
 }
 
 impl Canvas {
@@ -62,6 +63,7 @@ impl Canvas {
             tan_half: (p.fovy * 0.5).tan(),
             aspect: p.w as f64 / p.h as f64,
             light: p.light,
+            cull: std::env::var("FS_CULL").map(|v| v != "0").unwrap_or(true),
         }
     }
 
@@ -84,7 +86,12 @@ impl Canvas {
             let mut nw = e1.cross(e2).norm();
             let centroid = tri[0].add(tri[1]).add(tri[2]).mul(1.0 / 3.0);
             let cam_pos = world_cam_pos(view);
-            if nw.dot(cam_pos.sub(centroid)) < 0.0 {
+            let facing = nw.dot(cam_pos.sub(centroid));
+            if facing < 0.0 {
+                if self.cull {
+                    continue; // back-face culling: interior faces of boolean unions
+                              // otherwise fight with real surfaces and stripe the frame
+                }
                 nw = nw.mul(-1.0);
             }
             let key = nw.dot(self.light).max(0.0);
@@ -137,12 +144,25 @@ impl Canvas {
                             - (sc[2].0 - sc[0].0) * (py - sc[0].1))
                             * inv_area;
                         let w2 = 1.0 - w0 - w1;
-                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        // A strict inside test drops pixels that sit exactly on the shared
+                        // edge of two triangles, which shows up as notches along every box
+                        // corner. Allow a tiny tolerance and let the depth test decide.
+                        const EDGE_EPS: f64 = 1e-6;
+                        if w0 < -EDGE_EPS || w1 < -EDGE_EPS || w2 < -EDGE_EPS {
                             continue;
                         }
-                        let d = (w0 * sc[0].2 + w1 * sc[1].2 + w2 * sc[2].2) as f32;
+                        // Depth must be interpolated perspective-correctly: linear
+                        // interpolation of view-space z across a long triangle is what
+                        // produced the striped, self-intersecting platforms.
+                        let iw = w0 / sc[0].2 + w1 / sc[1].2 + w2 / sc[2].2;
+                        if iw <= 0.0 {
+                            continue;
+                        }
+                        let d = (1.0 / iw) as f32;
                         let o = row + x;
-                        if d < self.zbuf[o] {
+                        // small relative bias keeps coplanar surfaces (rails on sleepers,
+                        // platform lips) from fighting each other
+                        if d < self.zbuf[o] * (1.0 - 2e-5) {
                             self.zbuf[o] = d;
                             let v = (shade * 255.0) as u8;
                             self.rgb[o * 3] = v;
@@ -333,7 +353,7 @@ pub fn ssao(frame: &mut Frame, z_near: f32, z_far: f32, fovy: f64, radius_world:
     }
 }
 
-pub fn outline(frame: &mut Frame, depth_eps: f32, normal_cos: f32, strength: f32) {
+pub fn outline(frame: &mut Frame, z_near: f32, z_far: f32, rel_depth_eps: f32, normal_cos: f32, strength: f32) {
     let (w, h) = (frame.w, frame.h);
     let src_depth = frame.depth.clone();
     let src_nrm = frame.nrm.clone();
@@ -344,6 +364,11 @@ pub fn outline(frame: &mut Frame, depth_eps: f32, normal_cos: f32, strength: f32
             if src_mask[o] == 0 {
                 continue;
             }
+            // frame.depth is normalised inside [near, far]; comparing normalised values
+            // relatively makes tiny grazing-plane deltas look huge. Work in metres.
+            let m = |dn: f32| z_near + dn.clamp(0.0, 1.0) * (z_far - z_near);
+            let d0 = m(src_depth[o]).max(1e-3);
+            let n0 = src_nrm[o];
             let mut edge = false;
             for (dx, dy) in [(1i32, 0i32), (0, 1), (1, 1)] {
                 let nx = x as i32 + dx;
@@ -353,16 +378,28 @@ pub fn outline(frame: &mut Frame, depth_eps: f32, normal_cos: f32, strength: f32
                 }
                 let no = ny as usize * w + nx as usize;
                 if src_mask[no] == 0 {
-                    edge = true;
+                    edge = true; // silhouette against the background
                     break;
                 }
-                if (src_depth[no] - src_depth[o]).abs() > depth_eps * 3.0 {
-                    edge = true;
-                    break;
+                // Depth test must be *relative* to the pixel's own distance: a fixed
+                // threshold on normalised depth fires on every grazing plane and paints
+                // the whole surface with stripes.
+                // Depth-jump detection is intentionally limited to real silhouette
+                // gaps: on shared triangle edges the interpolated depths of the two
+                // halves disagree by enough to paint the whole face with diagonals.
+                // Creases come from the normal test below; the mask above handles
+                // object boundaries.
+                if rel_depth_eps < 90.0 {
+                    let d1 = m(src_depth[no]).max(1e-3);
+                    if ((d1 - d0).abs() / d0.min(d1) > rel_depth_eps) {
+                        edge = true;
+                        break;
+                    }
                 }
-                let a = src_nrm[o];
-                let b = src_nrm[no];
-                if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < normal_cos {
+                // Only a real crease draws a line: coplanar triangles of one quad have
+                // the same normal and must stay clean.
+                let n1 = src_nrm[no];
+                if n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] < normal_cos {
                     edge = true;
                     break;
                 }

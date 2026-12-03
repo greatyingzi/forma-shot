@@ -1,0 +1,36 @@
+{
+ "size": [
+  640,
+  360
+ ],
+ "fps": 24,
+ "duration": 0.1,
+ "ssaa": 1,
+ "channels": [
+  "rgb"
+ ],
+ "bg": 235,
+ "camera": [
+  {
+   "t": 0,
+   "pos": [
+    8,
+    3.9,
+    2.9
+   ],
+   "target": [
+    3.9,
+    1.45,
+    1.8
+   ],
+   "lens": 45
+  }
+ ],
+ "scenes": [
+  {
+   "file": "station.glb",
+   "albedo": 0.9
+  }
+ ],
+ "outline": false
+}

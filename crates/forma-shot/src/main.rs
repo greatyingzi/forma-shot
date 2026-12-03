@@ -323,32 +323,25 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
         meshes.len(), tris, n_frames, fps, w, h, ssaa, z_near, z_far
     );
 
-    for f in 0..n_frames {
+
+    let render_frame = |f: usize| -> Result<(), String> {
         let t = if still.is_some() { t_offset } else { f as f64 / fps };
         let ((pos, target), lens) = shot.camera_at(t);
         let eye = V3::from_slice(&pos);
         let tgt = V3::from_slice(&target);
         let view = look_at(eye, tgt, V3::new(0.0, 0.0, 1.0));
         let fovy = lens_to_fovy(lens, w as f64 / h as f64);
-        let params = Params {
-            w: w * ssaa,
-            h: h * ssaa,
-            fovy,
-            z_near,
-            z_far,
-            light,
-            bg,
-        };
+        let params = Params { w: w * ssaa, h: h * ssaa, fovy, z_near, z_far, light, bg };
         let mut canvas = Canvas::new(&params);
         for (idx, (mesh, keys)) in meshes.iter().enumerate() {
             let (angle, offset) = Shot::entry_at(keys, t);
             let albedo = entries[idx].2;
+            let mut local: Option<glb::Mesh> = None;
             let draw_mesh: &glb::Mesh = if Shot::is_sequence(&entries[idx].0) {
                 let fname = Shot::seq_file(&entries[idx].0, f);
                 let p = if Path::new(&fname).is_absolute() { Path::new(&fname).to_path_buf() } else { base.join(&fname) };
-                let loaded = glb::load(&p.to_string_lossy())?;
-                seq_meshes[idx] = Some(loaded);
-                seq_meshes[idx].as_ref().unwrap()
+                local = Some(glb::load(&p.to_string_lossy())?);
+                local.as_ref().unwrap()
             } else {
                 mesh
             };
@@ -359,7 +352,9 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
             ssao(&mut frame, z_near, z_far, fovy, 0.12, 0.55, 0.02);
         }
         if shot.outline.unwrap_or(true) {
-            outline(&mut frame, 0.02, 0.90, shot.outline_strength.unwrap_or(0.42));
+            let rel = std::env::var("FS_OUTLINE_REL").ok().and_then(|v| v.parse().ok()).unwrap_or(120.0);
+            let cos = std::env::var("FS_OUTLINE_COS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.94);
+            outline(&mut frame, z_near, z_far, rel, cos, shot.outline_strength.unwrap_or(0.42));
         }
         let stem = format!("{}/f{:04}", out_dir, f);
         if shot.wants("rgb") {
@@ -380,9 +375,35 @@ fn cmd_build(args: &[String]) -> Result<(), String> {
         if shot.wants("mask") {
             write_mask_pgm(&format!("{}_mask.pgm", stem), &frame.mask, frame.w, frame.h).map_err(|e| e.to_string())?;
         }
-        if f % 24 == 0 || f + 1 == n_frames {
-            println!("  frame {}/{}", f + 1, n_frames);
+        Ok(())
+    };
+
+    // Frames are independent, so this is the cheap parallel axis: no shared z-buffer,
+    // one canvas per worker. FS_THREADS=1 forces single-threaded for benchmarking.
+    // Frames are independent: no shared z-buffer, one canvas per worker. std::thread
+    // keeps this dependency-free (the crate registry was unreachable when this landed).
+    let threads: usize = std::env::var("FS_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let errors = std::sync::Mutex::new(Vec::<String>::new());
+    std::thread::scope(|s| {
+        for _ in 0..threads.max(1) {
+            s.spawn(|| loop {
+                let f = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if f >= n_frames {
+                    break;
+                }
+                if let Err(e) = render_frame(f) {
+                    errors.lock().unwrap().push(e);
+                    break;
+                }
+            });
         }
+    });
+    if let Some(e) = errors.lock().unwrap().first() {
+        return Err(e.clone());
     }
 
     println!("wrote {} frames to {}", n_frames, out_dir);

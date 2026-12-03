@@ -1,0 +1,56 @@
+{
+ "size": [
+  1120,
+  630
+ ],
+ "fps": 24,
+ "duration": 8,
+ "camera": [
+  {
+   "t": 0,
+   "pos": [
+    7.9,
+    4.05,
+    2.8
+   ],
+   "target": [
+    3.9,
+    1.45,
+    1.8
+   ],
+   "lens": 45
+  },
+  {
+   "t": 8,
+   "pos": [
+    7.3,
+    3.95,
+    2.76
+   ],
+   "target": [
+    3.1,
+    1.45,
+    1.78
+   ],
+   "lens": 45
+  }
+ ],
+ "scenes": [
+  {
+   "file": "station.glb",
+   "albedo": 0.74
+  },
+  {
+   "file": "tl/father_%04d.glb",
+   "albedo": 0.97
+  },
+  {
+   "file": "tl/child_0000.glb",
+   "albedo": 0.97,
+   "scale": 0.68
+  }
+ ],
+ "channels": [
+  "rgb"
+ ]
+}
