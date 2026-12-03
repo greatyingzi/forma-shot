@@ -88,6 +88,8 @@ def apply_clay(objs, mat):
     for o in objs:
         if o.type != 'MESH':
             continue
+        if not o.data.materials:
+            o.data.materials.append(None)
         o.data.materials.clear()
         o.data.materials.append(mat)
         for p in o.data.polygons:
@@ -100,6 +102,28 @@ def load_entry(entry):
     sc.collection.objects.link(empty)
     for o in new:
         o.parent = empty
+    # rigged/animated asset support: pick the action, optional scale + phase
+    scale = entry.get("scale", 1.0)
+    if scale != 1.0:
+        for o in new:
+            if o.type == 'ARMATURE':
+                o.scale = (scale, scale, scale)
+    act_name = entry.get("action")
+    if act_name:
+        for o in new:
+            if o.type != 'ARMATURE':
+                continue
+            act = bpy.data.actions.get(act_name)
+            if act is None:
+                print("WARN action not found:", act_name, [a.name for a in bpy.data.actions])
+                continue
+            if o.animation_data is None:
+                o.animation_data_create()
+            o.animation_data.action = act
+            try:
+                o.animation_data.action_slot = o.animation_data.action_suitable_slots[0]
+            except Exception:
+                pass
     return empty, new, entry.get("albedo", 1.0)
 
 entries = shot.get("scenes") or []

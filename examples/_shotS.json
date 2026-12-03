@@ -1,0 +1,91 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "fps": 24,
+ "duration": 3,
+ "ssaa": 2,
+ "channels": [
+  "rgb"
+ ],
+ "bg": 226,
+ "camera": [
+  {
+   "t": 0,
+   "pos": [
+    8.4,
+    3.05,
+    2.25
+   ],
+   "target": [
+    4,
+    1.4,
+    1.28
+   ],
+   "lens": 42
+  },
+  {
+   "t": 3,
+   "pos": [
+    8,
+    3,
+    2.24
+   ],
+   "target": [
+    3.2,
+    1.4,
+    1.26
+   ],
+   "lens": 42
+  }
+ ],
+ "scenes": [
+  {
+   "file": "station.glb",
+   "albedo": 0.74
+  },
+  {
+   "file": "../assets/soldier_walk.glb",
+   "albedo": 0.97,
+   "action": "Walk",
+   "keys": [
+    {
+     "t": 0,
+     "pos": [
+      5.8,
+      1.52,
+      1
+     ],
+     "rot_z": -90
+    },
+    {
+     "t": 3,
+     "pos": [
+      2.3,
+      1.52,
+      1
+     ],
+     "rot_z": -90
+    }
+   ]
+  },
+  {
+   "file": "../assets/cesium_man.glb",
+   "albedo": 0.97,
+   "action": "Idle",
+   "scale": 0.8,
+   "keys": [
+    {
+     "t": 0,
+     "pos": [
+      1,
+      1.66,
+      1
+     ],
+     "rot_z": -90
+    }
+   ]
+  }
+ ]
+}
